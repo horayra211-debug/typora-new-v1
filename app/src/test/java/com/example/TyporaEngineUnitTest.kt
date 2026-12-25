@@ -114,4 +114,17 @@ class TyporaEngineUnitTest {
         assertEquals("ষ", com.example.ime.AvroPhoneticEngine.transliterate("Sh"))
         assertEquals("১২৩", com.example.ime.AvroPhoneticEngine.transliterate("123"))
     }
+
+    @Test
+    fun `emoji catalog contains 9 deduplicated categories with maximum coverage`() {
+        val cats = KeyboardLayouts.emojiCategories
+        assertEquals(9, cats.size)
+        val total = cats.sumOf { it.emojis.size }
+        assertTrue("Expected at least 1400 emojis, got $total", total >= 1400)
+        cats.forEach { cat ->
+            assertEquals("Duplicate emojis found in ${cat.label}", cat.emojis.size, cat.emojis.distinct().size)
+            assertTrue("Empty string found in ${cat.label}", cat.emojis.none { it.isBlank() })
+        }
+        assertTrue(cats.any { it.emojis.contains("🇧🇩") })
+    }
 }

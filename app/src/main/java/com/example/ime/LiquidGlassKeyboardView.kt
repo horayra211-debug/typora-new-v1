@@ -124,6 +124,14 @@ class LiquidGlassKeyboardView @JvmOverloads constructor(
     private var emojiTabRects: List<RectF> = emptyList()
     private var emojiCellRects: List<Pair<String, RectF>> = emptyList()
     private var selectedEmojiCat: Int = 0
+    private var emojiScrollY: Float = 0f
+    private var emojiMaxScrollY: Float = 0f
+    private var emojiGridTop: Float = 0f
+    private var emojiGridBottom: Float = 0f
+    private var emojiBackToKeysRect: RectF = RectF()
+    private var emojiBackspaceRect: RectF = RectF()
+    private var isEmojiScrolling: Boolean = false
+    private var lastEmojiTouchY: Float = 0f
     private var clipboardRowRects: List<Triple<ClipboardEntity, RectF, Pair<RectF, RectF>>> = emptyList()
     private var clipboardClearRect: RectF = RectF()
 
@@ -410,27 +418,37 @@ class LiquidGlassKeyboardView @JvmOverloads constructor(
         }
         keyBoxes = boxes
 
-        // 4. Emoji panel geometry
+        // 4. Emoji panel geometry (ALL emojis, vertically scrollable!)
         val cats = KeyboardLayouts.emojiCategories
         val tabH = dp(34f)
+        val bottomBarH = dp(36f)
         val tabW = panelRect.width() / cats.size
         emojiTabRects = cats.indices.map { i ->
             RectF(panelRect.left + i * tabW, panelRect.top, panelRect.left + (i + 1) * tabW, panelRect.top + tabH)
         }
+        emojiGridTop = panelRect.top + tabH + dp(4f)
+        emojiGridBottom = panelRect.bottom - bottomBarH - dp(2f)
         val emojis = cats[selectedEmojiCat.coerceIn(cats.indices)].emojis
         val cols = 8
-        val eRows = 5
-        val cellW = panelRect.width() / cols
-        val cellH = (panelRect.height() - tabH - dp(6f)) / eRows
+        val cellW = (panelRect.width() - dp(6f)) / cols
+        val cellH = dp(40f)
+        val emojiTotalRows = (emojis.size + cols - 1) / cols
+        val totalContentH = emojiTotalRows * cellH
+        val visibleH = max(0f, emojiGridBottom - emojiGridTop)
+        emojiMaxScrollY = max(0f, totalContentH - visibleH)
+        emojiScrollY = emojiScrollY.coerceIn(0f, emojiMaxScrollY)
         val eCells = mutableListOf<Pair<String, RectF>>()
-        emojis.take(cols * eRows).forEachIndexed { idx, emoji ->
+        emojis.forEachIndexed { idx, emoji ->
             val c = idx % cols
             val r = idx / cols
-            val cx = panelRect.left + c * cellW
-            val cy = panelRect.top + tabH + dp(4f) + r * cellH
+            val cx = panelRect.left + dp(2f) + c * cellW
+            val cy = emojiGridTop + r * cellH
             eCells.add(emoji to RectF(cx, cy, cx + cellW, cy + cellH))
         }
         emojiCellRects = eCells
+        val barTop = panelRect.bottom - bottomBarH
+        emojiBackToKeysRect = RectF(panelRect.left + dp(4f), barTop + dp(3f), panelRect.left + dp(68f), panelRect.bottom - dp(2f))
+        emojiBackspaceRect = RectF(panelRect.right - dp(64f), barTop + dp(3f), panelRect.right - dp(4f), panelRect.bottom - dp(2f))
 
         // 5. Clipboard geometry
         clipboardClearRect = RectF(panelRect.right - dp(76f), panelRect.top, panelRect.right, panelRect.top + dp(32f))
@@ -888,28 +906,73 @@ class LiquidGlassKeyboardView @JvmOverloads constructor(
 
     private fun drawEmojiPanel(canvas: Canvas, dark: Boolean) {
         val cats = KeyboardLayouts.emojiCategories
+        val fg = theme.keyTextColorHex.toInt()
         // Category tabs
         cats.forEachIndexed { idx, cat ->
-            val rect = emojiTabRects[idx]
+            val rect = emojiTabRects.getOrNull(idx) ?: return@forEachIndexed
             if (idx == selectedEmojiCat) {
                 keyFillPaint.shader = null
-                keyFillPaint.color = withAlpha(theme.accentKeyColorHex.toInt(), 62)
+                keyFillPaint.color = withAlpha(theme.accentKeyColorHex.toInt(), 70)
                 tempRect.set(rect)
-                tempRect.inset(dp(3f), dp(3f))
+                tempRect.inset(dp(2f), dp(3f))
                 canvas.drawRoundRect(tempRect, dp(10f), dp(10f), keyFillPaint)
             }
             textPaint.typeface = Typeface.DEFAULT
-            textPaint.textSize = sp(16f)
+            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.textSize = sp(15f)
             val baseline = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
             canvas.drawText(cat.icon, rect.centerX(), baseline, textPaint)
         }
-        // Emoji grid
+
+        // Scrollable clipped emoji grid
+        canvas.save()
+        canvas.clipRect(panelRect.left, emojiGridTop, panelRect.right, emojiGridBottom)
         textPaint.typeface = Typeface.DEFAULT
+        textPaint.textAlign = Paint.Align.CENTER
         textPaint.textSize = sp(22f)
         for ((emoji, rect) in emojiCellRects) {
-            val baseline = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
+            val drawTop = rect.top - emojiScrollY
+            val drawBottom = rect.bottom - emojiScrollY
+            if (drawBottom < emojiGridTop || drawTop > emojiGridBottom) continue
+            val centerY = (drawTop + drawBottom) / 2f
+            val baseline = centerY - (textPaint.descent() + textPaint.ascent()) / 2f
             canvas.drawText(emoji, rect.centerX(), baseline, textPaint)
         }
+        // Subtle frosted scroll thumb on right edge
+        if (emojiMaxScrollY > 1f) {
+            val trackH = emojiGridBottom - emojiGridTop
+            val visibleRatio = (trackH / (trackH + emojiMaxScrollY)).coerceIn(0.14f, 0.9f)
+            val thumbH = trackH * visibleRatio
+            val scrollRatio = (emojiScrollY / emojiMaxScrollY).coerceIn(0f, 1f)
+            val thumbTop = emojiGridTop + (trackH - thumbH) * scrollRatio
+            keyFillPaint.shader = null
+            keyFillPaint.color = if (dark) Color.argb(115, 255, 255, 255) else Color.argb(115, 20, 35, 65)
+            tempRect.set(panelRect.right - dp(4.5f), thumbTop, panelRect.right - dp(1.5f), thumbTop + thumbH)
+            canvas.drawRoundRect(tempRect, dp(2f), dp(2f), keyFillPaint)
+        }
+        canvas.restore()
+
+        // Bottom quick bar: ABC return | Category count | Backspace
+        val pillBg = if (dark) Color.argb(56, 255, 255, 255) else Color.argb(150, 255, 255, 255)
+        keyFillPaint.shader = null
+        keyFillPaint.color = pillBg
+        canvas.drawRoundRect(emojiBackToKeysRect, dp(10f), dp(10f), keyFillPaint)
+        canvas.drawRoundRect(emojiBackspaceRect, dp(10f), dp(10f), keyFillPaint)
+
+        val isBnLabel = language == KeyboardLanguage.BANGLA
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.textSize = sp(12f)
+        textPaint.color = withAlpha(fg, 235)
+        textPaint.typeface = if (isBnLabel) banglaTypeface else latinTypeface
+        val backBase = emojiBackToKeysRect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText(if (isBnLabel) "অভ্র" else "ABC", emojiBackToKeysRect.centerX(), backBase, textPaint)
+        textPaint.typeface = latinTypeface
+        canvas.drawText("⌫", emojiBackspaceRect.centerX(), backBase, textPaint)
+
+        val activeCat = cats[selectedEmojiCat.coerceIn(cats.indices)]
+        textPaint.textSize = sp(11f)
+        textPaint.color = withAlpha(fg, 165)
+        canvas.drawText("${activeCat.label} • ${activeCat.emojis.size} emojis", panelRect.centerX(), backBase, textPaint)
     }
 
     private fun drawClipboardPanel(canvas: Canvas, dark: Boolean) {
@@ -1087,7 +1150,13 @@ class LiquidGlassKeyboardView @JvmOverloads constructor(
                 // Panel-specific hit tests
                 when (panelMode) {
                     PanelMode.EMOJI -> {
-                        handleEmojiTap(x, y)
+                        isEmojiScrolling = false
+                        lastEmojiTouchY = y
+                        // Allow quick repeated backspace on emoji bar press
+                        if (emojiBackspaceRect.contains(x, y)) {
+                            performKeyHaptic(strong = false)
+                            listener?.onBackspace()
+                        }
                         return true
                     }
                     PanelMode.CLIPBOARD -> {
@@ -1115,6 +1184,20 @@ class LiquidGlassKeyboardView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_MOVE -> {
+                if (panelMode == PanelMode.EMOJI) {
+                    if (downY in emojiGridTop..emojiGridBottom) {
+                        val dy = lastEmojiTouchY - y
+                        if (abs(y - downY) > dp(8f)) {
+                            isEmojiScrolling = true
+                        }
+                        if (isEmojiScrolling && emojiMaxScrollY > 0f) {
+                            emojiScrollY = (emojiScrollY + dy).coerceIn(0f, emojiMaxScrollY)
+                            lastEmojiTouchY = y
+                            invalidate()
+                        }
+                    }
+                    return true
+                }
                 if (panelMode != PanelMode.KEYS) return true
                 val key = pressedKey ?: return true
 
@@ -1170,6 +1253,14 @@ class LiquidGlassKeyboardView @JvmOverloads constructor(
                 isBackspaceHeld = false
                 handler.removeCallbacks(backspaceRepeatRunnable)
 
+                if (event.actionMasked == MotionEvent.ACTION_UP && panelMode == PanelMode.EMOJI) {
+                    if (!isEmojiScrolling && !emojiBackspaceRect.contains(x, y)) {
+                        handleEmojiTap(x, y)
+                    }
+                    isEmojiScrolling = false
+                    invalidate()
+                    return true
+                }
                 val key = pressedKey
                 if (event.actionMasked == MotionEvent.ACTION_UP && panelMode == PanelMode.KEYS && key != null) {
                     when {
@@ -1239,20 +1330,31 @@ class LiquidGlassKeyboardView @JvmOverloads constructor(
     }
 
     private fun handleEmojiTap(x: Float, y: Float) {
+        if (emojiBackToKeysRect.contains(x, y)) {
+            panelMode = PanelMode.KEYS
+            performKeyHaptic(strong = false)
+            rebuildLayout()
+            invalidate()
+            return
+        }
         emojiTabRects.forEachIndexed { idx, rect ->
             if (rect.contains(x, y)) {
                 selectedEmojiCat = idx
+                emojiScrollY = 0f
                 performKeyHaptic(strong = false)
                 rebuildLayout()
                 invalidate()
                 return
             }
         }
-        for ((emoji, rect) in emojiCellRects) {
-            if (rect.contains(x, y)) {
-                performKeyHaptic(strong = false)
-                listener?.onCommitText(emoji)
-                return
+        if (y in emojiGridTop..emojiGridBottom) {
+            val contentY = y + emojiScrollY
+            for ((emoji, rect) in emojiCellRects) {
+                if (x in rect.left..rect.right && contentY in rect.top..rect.bottom) {
+                    performKeyHaptic(strong = false)
+                    listener?.onCommitText(emoji)
+                    return
+                }
             }
         }
     }
