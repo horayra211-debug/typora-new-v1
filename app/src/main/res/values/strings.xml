@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Typora</string>
+    <string name="ime_name">Typora Liquid Glass</string>
+    <string name="subtype_en_us">English (US)</string>
+    <string name="subtype_bn_bd">বাংলা (Bangla)</string>
+    <string name="cd_typora_logo">Typora Liquid Glass Logo</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_keyboard_preview">Live Typora keyboard preview</string>
+</resources>

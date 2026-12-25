@@ -1,0 +1,6 @@
+{
+  "name": "Typora",
+  "description": "Typora is a privacy-first Liquid Glass Android keyboard with English and Bangla typing, real-time Theme Studio customization, swipe gestures, clipboard history, and custom shortcuts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
